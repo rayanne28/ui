@@ -1,0 +1,265 @@
+-- NEPTUNE ESP: the look of Ghoul RE for any game. Name above the head, details to the left of the body.
+local Players, RunService, Workspace = game:GetService("Players"), game:GetService("RunService"), game:GetService("Workspace")
+local LocalPlayer, Parent = Players.LocalPlayer, if gethui then gethui() else game:GetService("CoreGui")
+local COLORS = { White = "#FFFFFF", Cyan = "#00E6FF", Red = "#EE5454", Green = "#7DE296", Gold = "#FFD166", Purple = "#AC6CFF", Blue = "#87CEFA" }
+local COLOR_NAMES = { "White", "Cyan", "Red", "Green", "Gold", "Purple", "Blue" }
+
+local ESP = { Enabled = true, TextSize = 60, Boxes = false, HealthBar = true, Chams = false, Categories = {} }
+local Controls, Warned = {}, {}
+
+-- A mistake in someone's own function is shown once and does not stop the rest.
+local function Try(Callback, ...)
+    local Result = table.pack(pcall(Callback, ...))
+    if Result[1] then return table.unpack(Result, 2, Result.n) end
+    local Why = tostring(Result[2])
+    if not Warned[Why] then
+        Warned[Why] = true
+        warn("Neptune ESP: " .. Why)
+    end
+    return nil
+end
+
+-- LOOK
+local function Hex(Color)
+    if typeof(Color) == "Color3" then return "#" .. Color:ToHex() end
+    return COLORS[Color] or Color
+end
+-- Players pick their own names, so signs that mean something in the text are taken apart.
+local function Clean(Text) return (string.gsub(tostring(Text), "[&<>]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;" })) end
+local function Paint(Text, Color) return `<font color="{Hex(Color)}">{Text}</font>` end
+-- Dark strip behind every line.
+local function Shade(Lines)
+    for Index, Line in ipairs(Lines) do Lines[Index] = `<mark color="#000000" transparency="0.55"> {Line} </mark>` end
+    return table.concat(Lines, "\n")
+end
+local function Board(Root, Size, Offset, Anchor)
+    local New = Instance.new("BillboardGui")
+    New.AlwaysOnTop, New.LightInfluence, New.ResetOnSpawn, New.Adornee = true, 0, false, Root
+    New.Size, New.StudsOffset, New.SizeOffset, New.Parent = Size, Offset, Anchor, Parent
+    return New
+end
+local function Label(Root, Offset, Anchor, Side)
+    local Holder = Board(Root, UDim2.fromOffset(500, 300), Offset, Anchor)
+    local Text = Instance.new("TextLabel")
+    Text.BackgroundTransparency, Text.Size, Text.RichText = 1, UDim2.fromScale(1, 1), true
+    Text.FontFace = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.SemiBold)
+    Text.TextColor3, Text.TextStrokeTransparency = Color3.new(1, 1, 1), 0.7
+    if Side then -- As wide as its longest line, starts under the name and ends at the body.
+        Text.AutomaticSize, Text.Size = Enum.AutomaticSize.X, UDim2.fromScale(0, 1)
+        Text.AnchorPoint, Text.Position, Text.TextXAlignment = Vector2.new(1, 0), UDim2.fromScale(1, 0), Enum.TextXAlignment.Left
+        Text.TextYAlignment = Enum.TextYAlignment.Top
+    else
+        Text.TextYAlignment = Enum.TextYAlignment.Bottom
+    end
+    Text.Parent = Holder
+    return { Board = Holder, Text = Text }
+end
+local function Block(Holder, Color, Clear, Size, Place, Anchor, Layer)
+    local New = Instance.new("Frame")
+    New.BackgroundColor3, New.BackgroundTransparency, New.BorderSizePixel = Color, Clear, 0
+    New.Size, New.Position, New.AnchorPoint, New.ZIndex, New.Parent = Size, Place, Anchor, Layer or 1, Holder
+    return New
+end
+-- Corner lines with a dark edge, a soft tint, and a health bar on the right.
+local function MakeBox(Entry)
+    local Black, White, Zero = Color3.new(), Color3.new(1, 1, 1), Vector2.zero
+    local Box = { Board = Board(Entry.Root, UDim2.new(Entry.Width, 20, Entry.Height, 8), Vector3.new(0, Entry.Middle, 0), Zero), Lines = {} }
+    Box.Frame = Block(Box.Board, White, 0.9, UDim2.new(1, -20, 1, -8), UDim2.fromOffset(10, 4), Zero)
+    local Fade = Instance.new("UIGradient") -- Clear at the head, tinted at the feet.
+    Fade.Rotation, Fade.Transparency, Fade.Parent = 90, NumberSequence.new(1, 0), Box.Frame
+    for X = 0, 1 do
+        for Y = 0, 1 do
+            local Corner, Edge = Vector2.new(X, Y), UDim2.new(X, X * 2 - 1, Y, Y * 2 - 1)
+            for _, Size in ipairs({ UDim2.new(0.25, 0, 0, 2), UDim2.new(0, 2, 0.2, 0) }) do
+                Block(Box.Frame, Black, 0.35, Size + UDim2.fromOffset(2, 2), Edge, Corner, 2)
+                table.insert(Box.Lines, Block(Box.Frame, White, 0, Size, UDim2.fromScale(X, Y), Corner, 3))
+            end
+        end
+    end
+    Box.Bar = Block(Box.Board, Black, 0.35, UDim2.new(0, 4, 1, -6), UDim2.new(1, -5, 0, 3), Zero)
+    Box.Fill = Block(Box.Bar, White, 0, UDim2.new(1, -2, 1, -2), UDim2.new(0, 1, 1, -1), Vector2.new(0, 1), 2)
+    return Box
+end
+
+-- TARGETS
+local function RootOf(Target)
+    if Target:IsA("BasePart") then return Target end
+    return Target:FindFirstChild("HumanoidRootPart") or (Target:IsA("Model") and Target.PrimaryPart) or Target:FindFirstChildWhichIsA("BasePart", true)
+end
+local function MakeEntry(Target, Root)
+    local Entry = { Root = Root }
+    if Root.Name == "HumanoidRootPart" then
+        -- A body is 2.5 times as high as its root part and twice as wide. Weapons and wings do not count.
+        local Unit = Root.Size.Y / 2
+        Entry.Width, Entry.Height, Entry.Middle = 4 * Unit, 5 * Unit, -0.5 * Unit
+    else
+        local Place, Size = Root.CFrame, Root.Size
+        if Target:IsA("Model") then Place, Size = Target:GetBoundingBox() end
+        Entry.Width, Entry.Height = math.clamp(math.max(Size.X, Size.Z), 1, 20), math.clamp(Size.Y, 1, 20)
+        Entry.Middle = Place.Position.Y - Root.Position.Y
+    end
+    local Gap, Head = Entry.Height / 25, Entry.Middle + Entry.Height / 2
+    Entry.Top = Label(Root, Vector3.new(0, Head + Gap, 0), Vector2.new(0, 0.5))
+    Entry.Side = Label(Root, Vector3.new(-Entry.Width / 2 - Gap, Head, 0), Vector2.new(-0.5, -0.5), true)
+    return Entry
+end
+local function Remove(Shown, Target)
+    local Entry = Shown[Target]
+    if not Entry then return end
+    Shown[Target] = nil
+    Entry.Top.Board:Destroy()
+    Entry.Side.Board:Destroy()
+    if Entry.Box then Entry.Box.Board:Destroy() end
+    if Entry.Glow then Entry.Glow:Destroy() end
+end
+
+-- "HP", the name of an attribute or value inside the target, or { "Title", function(Target) return Value, Color end, TitleColor }.
+local function ReadLine(Line, Target, Humanoid)
+    if type(Line) == "table" then return Line[1], Line[3], Try(Line[2], Target) end
+    if Line == "HP" then return Line, "#90EE90", Humanoid and string.format("%.0f / %.0f", Humanoid.Health, Humanoid.MaxHealth) or nil end
+    local Fact = Target:GetAttribute(Line)
+    if Fact == nil then
+        local Object = Target:FindFirstChild(Line)
+        Fact = Object and Object:IsA("ValueBase") and Object.Value or nil
+    end
+    return Line, nil, Fact
+end
+local function NamesOf(Category, Target)
+    if type(Category.NameOf) == "function" then return Try(Category.NameOf, Target) end
+    local Player = Players:GetPlayerFromCharacter(Target)
+    if Player then return Player.DisplayName, if Player.Name ~= Player.DisplayName then "@" .. Player.Name else nil end
+    return Category.NameOf or Target.Name
+end
+
+local function Draw(Category, Target, From)
+    local Shown, Root, Humanoid = Category.Shown, RootOf(Target), Target:FindFirstChildWhichIsA("Humanoid")
+    if not Root or Target == LocalPlayer.Character or (Humanoid and Humanoid.Health <= 0) then return end
+    local Far = (Root.Position - From).Magnitude
+    if Far > Category.Distance then return end
+    if Shown[Target] and Shown[Target].Root ~= Root then Remove(Shown, Target) end
+    local Entry = Shown[Target] or MakeEntry(Target, Root)
+    Shown[Target], Entry.Seen = Entry, true
+
+    local Show, Color = Category.Show, Category.Color
+    if type(Color) == "function" then Color = Try(Color, Target) end
+    Color = Hex(Color or "White")
+    local Names, Lines, Last = {}, {}, if table.find(Show, "Distance") then string.format("[%.0fm]", Far) else nil
+    if table.find(Show, "Name") then
+        for _, Name in ipairs({ NamesOf(Category, Target) }) do table.insert(Names, Paint(Clean(Name), Color)) end
+    end
+    if Last then Names[math.max(#Names, 1)] = if #Names > 0 then Names[#Names] .. " " .. Last else Last end
+    for _, Line in ipairs(Category.Lines) do
+        if not table.find(Show, if type(Line) == "table" then Line[1] else Line) then continue end
+        local Title, TitleColor, Fact, FactColor = ReadLine(Line, Target, Humanoid)
+        if Fact == nil then continue end
+        if type(Fact) == "number" then Fact = math.round(Fact * 10) / 10 end
+        table.insert(Lines, Paint(Clean(Title) .. ":", TitleColor or "White") .. " " .. Paint(Clean(Fact), FactColor or "White"))
+    end
+    Entry.Top.Text.Text, Entry.Side.Text.Text = Shade(Names), Shade(Lines)
+
+    local Tint, Bar = Color3.fromHex(Color), ESP.HealthBar and Humanoid ~= nil
+    if not Entry.Box and (ESP.Boxes or Bar) then Entry.Box = MakeBox(Entry) end
+    local Box = Entry.Box
+    if Box then
+        Box.Frame.Visible, Box.Bar.Visible, Box.Frame.BackgroundColor3 = ESP.Boxes, Bar, Tint
+        for _, Line in ipairs(Box.Lines) do Line.BackgroundColor3 = Tint end
+        if Bar then
+            local Health = math.clamp(Humanoid.Health / math.max(Humanoid.MaxHealth, 1), 0, 1)
+            Box.Fill.Size = UDim2.new(1, -2, Health, -2 * Health)
+            Box.Fill.BackgroundColor3 = Color3.fromHex("#FF5C5C"):Lerp(Color3.fromHex("#90EE90"), Health)
+        end
+    end
+    if ESP.Chams and not Entry.Glow then
+        Entry.Glow = Instance.new("Highlight")
+        Entry.Glow.Adornee, Entry.Glow.FillTransparency, Entry.Glow.OutlineTransparency, Entry.Glow.Parent = Target, 0.75, 0.15, Parent
+    elseif not ESP.Chams and Entry.Glow then
+        Entry.Glow:Destroy()
+        Entry.Glow = nil
+    end
+    if Entry.Glow then Entry.Glow.FillColor, Entry.Glow.OutlineColor = Tint, Tint end
+end
+
+local function Update()
+    for _, Item in ipairs(Controls) do Item.Owner[Item.Key] = Item.Control:Get() end
+    local Camera, Mine = Workspace.CurrentCamera, LocalPlayer.Character and RootOf(LocalPlayer.Character)
+    local From = if Mine then Mine.Position else Camera and Camera.CFrame.Position
+    for _, Category in ipairs(ESP.Categories) do
+        for _, Entry in pairs(Category.Shown) do Entry.Seen = false end
+        local Targets = if ESP.Enabled and Category.Enabled and From then Category.Targets else {}
+        if type(Targets) == "function" then Targets = Try(Targets) or {} end
+        if typeof(Targets) == "Instance" then Targets = Targets:GetChildren() end
+        for _, Target in ipairs(Targets) do Try(Draw, Category, Target, From) end
+        for Target, Entry in pairs(Category.Shown) do if not Entry.Seen then Remove(Category.Shown, Target) end end
+    end
+end
+
+-- FOR YOUR SCRIPT
+-- Targets: a folder, a list, or a function that returns a list.
+function ESP:Add(Name, Options)
+    local Category = { Name = Name, Enabled = false, Targets = {}, Lines = { "HP" }, Color = "White", Distance = 1500, Shown = {} }
+    for Key, Value in pairs(Options or {}) do Category[Key] = Value end
+    Category.Info = { "Name", "Distance" }
+    for _, Line in ipairs(Category.Lines) do table.insert(Category.Info, if type(Line) == "table" then Line[1] else Line) end
+    Category.Show = table.clone(Category.Show or Category.Info)
+    table.insert(self.Categories, Category)
+    return Category
+end
+function ESP:Players(Options)
+    Options = table.clone(Options or {})
+    Options.Targets = Options.Targets or function()
+        local List = {}
+        for _, Player in ipairs(Players:GetPlayers()) do if Player ~= LocalPlayer and Player.Character then table.insert(List, Player.Character) end end
+        return List
+    end
+    return self:Add("Players", Options)
+end
+-- Puts every category and the look on a Library V2 page. Call it after the last Add.
+function ESP:Menu(Library, Page)
+    local function Link(Owner, Key, Kind, Options)
+        Options.Flag, Options.Default = "ESP_" .. (Owner.Name or "Look") .. "_" .. Key, Owner[Key]
+        table.insert(Controls, { Owner = Owner, Key = Key, Control = Page[Kind](Page, Options) })
+    end
+    for _, Category in ipairs(self.Categories) do
+        Page:Section(Category.Name)
+        Link(Category, "Enabled", "Toggle", { Name = Category.Name })
+        Link(Category, "Show", "Dropdown", { Name = "Info", Values = Category.Info, Multi = true })
+        if COLORS[Category.Color] then Link(Category, "Color", "Dropdown", { Name = "Name Color", Values = COLOR_NAMES }) end
+        Link(Category, "Distance", "Slider", { Name = "Max Distance", Min = 100, Max = 10000, Step = 100, Suffix = " studs" })
+    end
+    Page:Section("Look")
+    Link(self, "TextSize", "Slider", { Name = "Text Size", Min = 30, Max = 150, Step = 5, Suffix = "%" })
+    Link(self, "Boxes", "Toggle", { Name = "Boxes" })
+    Link(self, "HealthBar", "Toggle", { Name = "Health Bar" })
+    Link(self, "Chams", "Toggle", { Name = "Chams" })
+    Library.onUnload(function() self:Unload() end)
+end
+
+-- At 100% six detail lines are as high as the body, within limits. The text grows and shrinks with the target.
+local Sizing = RunService.RenderStepped:Connect(function()
+    local Camera = Workspace.CurrentCamera
+    if not Camera then return end
+    local Scale = Camera.ViewportSize.Y / (2 * math.tan(math.rad(Camera.FieldOfView) / 2))
+    for _, Category in ipairs(ESP.Categories) do
+        for _, Entry in pairs(Category.Shown) do
+            local Depth = math.max(-Camera.CFrame:PointToObjectSpace(Entry.Root.Position).Z, 1)
+            local Size = math.max(math.round(math.clamp(Entry.Height * Scale / Depth / 6, 12, 26) * ESP.TextSize / 100), 6)
+            if Entry.Size ~= Size then Entry.Size, Entry.Top.Text.TextSize, Entry.Side.Text.TextSize = Size, Size, Size end
+        end
+    end
+end)
+function ESP:Unload()
+    self.Unloaded = true
+    Sizing:Disconnect()
+    for _, Category in ipairs(self.Categories) do
+        for Target in pairs(Category.Shown) do Remove(Category.Shown, Target) end
+    end
+    table.clear(self.Categories)
+    table.clear(Controls)
+end
+task.spawn(function()
+    while not ESP.Unloaded do
+        Try(Update)
+        task.wait(0.15)
+    end
+end)
+return ESP
