@@ -194,7 +194,7 @@ local function Update()
 end
 
 -- FOR YOUR SCRIPT
--- Targets: a folder, a list, or a function that returns a list.
+-- Targets: a folder, a list, or a function that returns a list. Icon: the picture of the category in the menu, such as "lucide:skull".
 function ESP:Add(Name, Options)
     local Category = { Name = Name, Enabled = false, Targets = {}, Lines = { "HP" }, Color = "White", Distance = 1500, Shown = {} }
     for Key, Value in pairs(Options or {}) do Category[Key] = Value end
@@ -206,6 +206,7 @@ function ESP:Add(Name, Options)
 end
 function ESP:Players(Options)
     Options = table.clone(Options or {})
+    Options.Icon = Options.Icon or "lucide:users"
     Options.Targets = Options.Targets or function()
         local List = {}
         for _, Player in ipairs(Players:GetPlayers()) do if Player ~= LocalPlayer and Player.Character then table.insert(List, Player.Character) end end
@@ -216,17 +217,22 @@ end
 -- Puts every category and the look on a Library V2 page. Call it after the last Add.
 function ESP:Menu(Library, Page)
     local function Link(Owner, Key, Kind, Options)
-        Options.Flag, Options.Default = "ESP_" .. (Owner.Name or "Look") .. "_" .. Key, Owner[Key]
+        Options.Flag, Options.Default = "ESP_" .. (Owner.Name or "Look") .. "_" .. (Options.Flag or Key), Options.Default or Owner[Key]
         table.insert(Controls, { Owner = Owner, Key = Key, Control = Page[Kind](Page, Options) })
     end
     for _, Category in ipairs(self.Categories) do
-        Page:Section(Category.Name)
+        Page:Section(Category.Name, Category.Icon)
         Link(Category, "Enabled", "Toggle", { Name = Category.Name })
         Link(Category, "Show", "Dropdown", { Name = "Info", Values = Category.Info, Multi = true })
-        if COLORS[Category.Color] then Link(Category, "Color", "Dropdown", { Name = "Name Color", Values = COLOR_NAMES }) end
+        -- Library V2 without a color picker gets the list. The flags differ, so an old config with a color name still loads.
+        if Page.ColorPicker and type(Category.Color) ~= "function" then
+            Link(Category, "Color", "ColorPicker", { Name = "Color", Flag = "Picker", Default = Hex(Category.Color) })
+        elseif COLORS[Category.Color] then
+            Link(Category, "Color", "Dropdown", { Name = "Color", Values = COLOR_NAMES })
+        end
         Link(Category, "Distance", "Slider", { Name = "Max Distance", Min = 100, Max = 10000, Step = 100, Suffix = " studs" })
     end
-    Page:Section("Look")
+    Page:Section("Look", "lucide:palette")
     Link(self, "TextSize", "Slider", { Name = "Text Size", Min = 30, Max = 150, Step = 5, Suffix = "%" })
     Link(self, "Boxes", "Toggle", { Name = "Boxes" })
     Link(self, "HealthBar", "Toggle", { Name = "Health Bar" })
